@@ -1,121 +1,375 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
-void main() {
+import 'supabase_config.dart';
+import 'museo_api.dart';
+import 'login_screen.dart';
+import 'opera_screens.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  await Supabase.initialize(
+    url: SupabaseConfig.url,
+    publishableKey: SupabaseConfig.publishableKey,
+  );
+
   runApp(const MyApp());
 }
 
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
 
-  // This widget is the root of your application.
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Flutter Demo',
+      debugShowCheckedModeBanner: false,
+      title: 'MuseoDialogo',
+
       theme: ThemeData(
-        // This is the theme of your application.
-        //
-        // TRY THIS: Try running your application with "flutter run". You'll see
-        // the application has a purple toolbar. Then, without quitting the app,
-        // try changing the seedColor in the colorScheme below to Colors.green
-        // and then invoke "hot reload" (save your changes or press the "hot
-        // reload" button in a Flutter-supported IDE, or press "r" if you used
-        // the command line to start the app).
-        //
-        // Notice that the counter didn't reset back to zero; the application
-        // state is not lost during the reload. To reset the state, use hot
-        // restart instead.
-        //
-        // This works for code too, not just values: Most code changes can be
-        // tested with just a hot reload.
-        colorScheme: .fromSeed(seedColor: Colors.deepPurple),
+        useMaterial3: true,
+
+        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF163D39)),
+
+        scaffoldBackgroundColor: const Color(0xFFF8F7F2),
+
+        appBarTheme: const AppBarTheme(
+          backgroundColor: Color(0xFF163D39),
+          foregroundColor: Colors.white,
+        ),
+
+        inputDecorationTheme: InputDecorationTheme(
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+        ),
       ),
-      home: const MyHomePage(title: 'Flutter Demo Home Page'),
+
+      home: const HomeScreen(),
     );
   }
 }
 
-class MyHomePage extends StatefulWidget {
-  const MyHomePage({super.key, required this.title});
-
-  // This widget is the home page of your application. It is stateful, meaning
-  // that it has a State object (defined below) that contains fields that affect
-  // how it looks.
-
-  // This class is the configuration for the state. It holds the values (in this
-  // case the title) provided by the parent (in this case the App widget) and
-  // used by the build method of the State. Fields in a Widget subclass are
-  // always marked "final".
-
-  final String title;
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key});
 
   @override
-  State<MyHomePage> createState() => _MyHomePageState();
+  State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _MyHomePageState extends State<MyHomePage> {
-  int _counter = 0;
+class _HomeScreenState extends State<HomeScreen> {
+  late Future<List<Opera>> opere;
 
-  void _incrementCounter() {
+  bool curatore = false;
+  bool accessoInCorso = true;
+
+  @override
+  void initState() {
+    super.initState();
+
+    opere = MuseoApi.elencoOpere();
+    ripristinaSessione();
+  }
+
+  // Controlla se esiste già una sessione curatore
+  Future<void> ripristinaSessione() async {
+    try {
+      final autorizzato = await MuseoApi.isCuratore();
+
+      if (!mounted) return;
+
+      setState(() {
+        curatore = autorizzato;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      mostraMessaggio('Errore durante il controllo sessione');
+    } finally {
+      if (mounted) {
+        setState(() {
+          accessoInCorso = false;
+        });
+      }
+    }
+  }
+
+  void mostraMessaggio(String testo) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(testo)));
+  }
+
+  // Aggiorna il catalogo
+  void aggiornaOpere() {
     setState(() {
-      // This call to setState tells the Flutter framework that something has
-      // changed in this State, which causes it to rerun the build method below
-      // so that the display can reflect the updated values. If we changed
-      // _counter without calling setState(), then the build method would not be
-      // called again, and so nothing would appear to happen.
-      _counter++;
+      opere = MuseoApi.elencoOpere();
     });
+  }
+
+  // Apre il login
+  Future<void> accedi() async {
+    final risultato = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => const LoginScreen()),
+    );
+
+    if (!mounted) return;
+
+    if (risultato == true) {
+      setState(() {
+        curatore = true;
+      });
+
+      mostraMessaggio('Accesso effettuato');
+    }
+  }
+
+  // Torna alla modalità visitatore
+  Future<void> esci() async {
+    setState(() {
+      accessoInCorso = true;
+    });
+
+    try {
+      await MuseoApi.logout();
+
+      if (!mounted) return;
+
+      setState(() {
+        curatore = false;
+      });
+
+      mostraMessaggio('Logout effettuato');
+    } catch (e) {
+      if (!mounted) return;
+      mostraMessaggio('Errore durante il logout: $e');
+    } finally {
+      if (mounted) {
+        setState(() {
+          accessoInCorso = false;
+        });
+      }
+    }
+  }
+
+  // Apre il form di inserimento o modifica
+  Future<void> apriEditor([Opera? opera]) async {
+    final salvata = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => ModificaOperaScreen(opera: opera)),
+    );
+
+    if (!mounted) return;
+
+    if (salvata == true) {
+      aggiornaOpere();
+      mostraMessaggio('Opera salvata correttamente');
+    }
+  }
+
+  // Apre il dettaglio dell'opera
+  void apriDettaglio(Opera opera) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => DettaglioOperaScreen(opera: opera)),
+    );
+  }
+
+  // Elimina un'opera dopo la conferma
+  Future<void> elimina(Opera opera) async {
+    final conferma = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Elimina opera'),
+        content: Text(
+          'Vuoi eliminare "${opera['titolo']}"? '
+          'Verranno eliminate anche le domande associate.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Annulla'),
+          ),
+
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Elimina', style: TextStyle(color: Colors.red)),
+          ),
+        ],
+      ),
+    );
+
+    if (!mounted || conferma != true) return;
+
+    try {
+      await MuseoApi.eliminaOpera(opera['id'] as int);
+
+      if (!mounted) return;
+
+      aggiornaOpere();
+      mostraMessaggio('Opera eliminata');
+    } catch (e) {
+      if (!mounted) return;
+      mostraMessaggio('Errore: $e');
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    // This method is rerun every time setState is called, for instance as done
-    // by the _incrementCounter method above.
-    //
-    // The Flutter framework has been optimized to make rerunning build methods
-    // fast, so that you can just rebuild anything that needs updating rather
-    // than having to individually change instances of widgets.
     return Scaffold(
       appBar: AppBar(
-        // TRY THIS: Try changing the color here to a specific color (to
-        // Colors.amber, perhaps?) and trigger a hot reload to see the AppBar
-        // change color while the other colors stay the same.
-        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-        // Here we take the value from the MyHomePage object that was created by
-        // the App.build method, and use it to set our appbar title.
-        title: Text(widget.title),
+        title: Text(curatore ? 'Area curatore' : 'MuseoDialogo'),
+
+        actions: [
+          IconButton(
+            onPressed: aggiornaOpere,
+            tooltip: 'Aggiorna catalogo',
+            icon: const Icon(Icons.refresh),
+          ),
+
+          IconButton(
+            onPressed: accessoInCorso ? null : (curatore ? esci : accedi),
+
+            tooltip: curatore ? 'Logout' : 'Accesso curatore',
+
+            icon: Icon(curatore ? Icons.logout : Icons.person_outline),
+          ),
+        ],
       ),
-      body: Center(
-        // Center is a layout widget. It takes a single child and positions it
-        // in the middle of the parent.
-        child: Column(
-          // Column is also a layout widget. It takes a list of children and
-          // arranges them vertically. By default, it sizes itself to fit its
-          // children horizontally, and tries to be as tall as its parent.
-          //
-          // Column has various properties to control how it sizes itself and
-          // how it positions its children. Here we use mainAxisAlignment to
-          // center the children vertically; the main axis here is the vertical
-          // axis because Columns are vertical (the cross axis would be
-          // horizontal).
-          //
-          // TRY THIS: Invoke "debug painting" (choose the "Toggle Debug Paint"
-          // action in the IDE, or press "p" in the console), to see the
-          // wireframe for each widget.
-          mainAxisAlignment: .center,
-          children: [
-            const Text('You have pushed the button this many times:'),
-            Text(
-              '$_counter',
-              style: Theme.of(context).textTheme.headlineMedium,
+
+      floatingActionButton: curatore && !accessoInCorso
+          ? FloatingActionButton.extended(
+              onPressed: () => apriEditor(),
+              icon: const Icon(Icons.add),
+              label: const Text('Nuova opera'),
+            )
+          : null,
+
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(20),
+            child: Text(
+              curatore ? 'Gestisci il catalogo' : 'Esplora le opere',
+
+              style: const TextStyle(fontSize: 25, fontWeight: FontWeight.bold),
             ),
-          ],
-        ),
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _incrementCounter,
-        tooltip: 'Increment',
-        child: const Icon(Icons.add),
+          ),
+
+          Expanded(
+            child: FutureBuilder<List<Opera>>(
+              future: opere,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState != ConnectionState.done) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+
+                if (snapshot.hasError) {
+                  return Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Text(
+                        'Errore nel caricamento:\n'
+                        '${snapshot.error}',
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  );
+                }
+
+                final lista = snapshot.data ?? [];
+
+                if (lista.isEmpty) {
+                  return const Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.account_balance_outlined, size: 70),
+
+                        SizedBox(height: 16),
+
+                        Text('Nessuna opera disponibile'),
+                      ],
+                    ),
+                  );
+                }
+
+                return ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 90),
+                  itemCount: lista.length,
+                  itemBuilder: (context, index) {
+                    final opera = lista[index];
+
+                    return Card(
+                      margin: const EdgeInsets.only(bottom: 16),
+
+                      clipBehavior: Clip.antiAlias,
+
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          ImmagineOpera(
+                            url: opera['immagine_url'] as String,
+                            altezza: 180,
+                          ),
+
+                          ListTile(
+                            title: Text(
+                              opera['titolo'] as String,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+
+                            subtitle: Text(
+                              '${opera['autore']}\n'
+                              '${opera['anno']}',
+                            ),
+
+                            isThreeLine: true,
+
+                            onTap: () => apriDettaglio(opera),
+
+                            trailing: const Icon(Icons.chevron_right),
+                          ),
+
+                          if (curatore)
+                            Padding(
+                              padding: const EdgeInsets.only(
+                                right: 12,
+                                bottom: 8,
+                              ),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.end,
+
+                                children: [
+                                  IconButton(
+                                    onPressed: accessoInCorso
+                                        ? null
+                                        : () => apriEditor(opera),
+                                    tooltip: 'Modifica',
+                                    icon: const Icon(Icons.edit_outlined),
+                                  ),
+
+                                  IconButton(
+                                    onPressed: accessoInCorso
+                                        ? null
+                                        : () => elimina(opera),
+                                    tooltip: 'Elimina',
+                                    icon: const Icon(
+                                      Icons.delete_outline,
+                                      color: Colors.red,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }
