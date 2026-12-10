@@ -59,4 +59,94 @@ class MuseoApi {
   static Future<void> eliminaOpera(int id) async {
     await client.from('opere').delete().eq('id', id).select('id').single();
   }
+
+  // Comunicazione con la Edge Function
+  static Future<String> richiestaAI(Map<String, dynamic> dati) async {
+    // Accesso anonimo per i visitatori
+    if (client.auth.currentSession == null) {
+      await client.auth.signInAnonymously();
+    }
+
+    var sessione = client.auth.currentSession;
+
+    // Aggiorna la sessione se scaduta
+    if (sessione != null && sessione.isExpired) {
+      await client.auth.refreshSession();
+      sessione = client.auth.currentSession;
+    }
+
+    if (sessione == null) {
+      throw Exception('Sessione non disponibile');
+    }
+
+    try {
+      final risultato = await client.functions.invoke(
+        'museo-ai',
+        headers: {'Authorization': 'Bearer ${sessione.accessToken}'},
+        body: dati,
+      );
+
+      final risposta = risultato.data;
+
+      if (risposta is Map && risposta['risposta'] is String) {
+        return risposta['risposta'] as String;
+      }
+
+      throw Exception('Risposta AI non valida');
+    } on FunctionException catch (e) {
+      final dettagli = e.details;
+
+      if (dettagli is Map && dettagli['errore'] is String) {
+        throw Exception(dettagli['errore']);
+      }
+
+      throw Exception('Errore AI (${e.status}): $dettagli');
+    }
+  }
+
+  // Generazione descrizione per il curatore
+  static Future<String> generaDescrizione({
+    required String titolo,
+    required String autore,
+    required String anno,
+    required String informazioni,
+  }) async {
+    return richiestaAI({
+      'modalita': 'genera',
+      'titolo': titolo,
+      'autore': autore,
+      'anno': anno,
+      'informazioni': informazioni,
+    });
+  }
+
+  // Personalizzazione descrizione
+  static Future<String> personalizzaDescrizione({
+    required int operaId,
+    required String lingua,
+    required String livello,
+  }) async {
+    return richiestaAI({
+      'modalita': 'personalizza',
+      'opera_id': operaId,
+      'lingua': lingua,
+      'livello': livello,
+    });
+  }
+
+  // Domanda del visitatore
+  static Future<String> chiediAI({
+    required int operaId,
+    required String domanda,
+    required String lingua,
+    required String livello,
+  }) async {
+    return richiestaAI({
+      'modalita': 'domanda',
+      'opera_id': operaId,
+      'domanda': domanda,
+      'lingua': lingua,
+      'livello': livello,
+    });
+  }
 }

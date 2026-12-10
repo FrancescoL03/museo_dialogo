@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'visitatore_ai.dart';
 import 'museo_api.dart';
 
 // Widget riutilizzabile per le immagini delle opere
@@ -94,6 +95,9 @@ class DettaglioOperaScreen extends StatelessWidget {
             opera['descrizione'] as String,
             style: const TextStyle(fontSize: 17, height: 1.5),
           ),
+          const SizedBox(height: 24),
+
+          VisitatoreAI(operaId: opera['id'] as int),
         ],
       ),
     );
@@ -124,6 +128,7 @@ class _ModificaOperaScreenState extends State<ModificaOperaScreen> {
   late final TextEditingController descrizione;
 
   bool caricamento = false;
+  bool generazione = false;
 
   @override
   void initState() {
@@ -161,6 +166,57 @@ class _ModificaOperaScreenState extends State<ModificaOperaScreen> {
     informazioni.dispose();
     descrizione.dispose();
     super.dispose();
+  }
+
+  Future<void> generaAI() async {
+    if (generazione || caricamento) return;
+
+    if (titolo.text.trim().isEmpty ||
+        autore.text.trim().isEmpty ||
+        informazioni.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Inserisci titolo, autore e informazioni sull’opera'),
+        ),
+      );
+      return;
+    }
+
+    FocusManager.instance.primaryFocus?.unfocus();
+
+    setState(() {
+      generazione = true;
+    });
+
+    try {
+      final risultato = await MuseoApi.generaDescrizione(
+        titolo: titolo.text.trim(),
+        autore: autore.text.trim(),
+        anno: anno.text.trim(),
+        informazioni: informazioni.text.trim(),
+      );
+
+      if (!mounted) return;
+
+      descrizione.text = risultato;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Descrizione generata. Controllala prima di salvare.'),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Errore: $e')));
+    } finally {
+      if (mounted) {
+        setState(() {
+          generazione = false;
+        });
+      }
+    }
   }
 
   // Salva una nuova opera oppure modifica quella esistente
@@ -218,6 +274,7 @@ class _ModificaOperaScreenState extends State<ModificaOperaScreen> {
       padding: const EdgeInsets.only(bottom: 16),
       child: TextFormField(
         controller: controller,
+        enabled: !caricamento && !generazione,
         maxLines: righe,
         keyboardType: url ? TextInputType.url : TextInputType.text,
         decoration: InputDecoration(labelText: label, alignLabelWithHint: true),
@@ -262,12 +319,32 @@ class _ModificaOperaScreenState extends State<ModificaOperaScreen> {
 
             campo(informazioni, 'Informazioni sull\'opera', righe: 5),
 
+            OutlinedButton.icon(
+              onPressed: generazione || caricamento ? null : generaAI,
+
+              icon: generazione
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.auto_awesome),
+
+              label: Text(
+                generazione
+                    ? 'Generazione in corso...'
+                    : 'Genera descrizione con AI',
+              ),
+            ),
+
+            const SizedBox(height: 16),
+
             campo(descrizione, 'Descrizione per i visitatori', righe: 6),
 
             const SizedBox(height: 8),
 
             FilledButton.icon(
-              onPressed: caricamento ? null : salva,
+              onPressed: caricamento || generazione ? null : salva,
               icon: const Icon(Icons.save_outlined),
               label: Text(caricamento ? 'Salvataggio...' : 'Salva opera'),
             ),
